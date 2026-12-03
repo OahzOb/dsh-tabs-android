@@ -431,10 +431,18 @@ over one home cannot share a Session's write lease.
 
 **Adoption, not takeover.** `Remote.persistentEnsureProgram` either prints the
 URL of a host already recorded in `~/.dsh/dsh-tabs/host.json` (adopted) or starts
-one detached and records it. Adoption is checked against three facts — the pid is
-alive, `ps`/CIM still says it is a Harness, and the port accepts a connection —
-because a pid is recycled and a port can belong to something else. The Session
-lease itself is never stolen: DSH gives it no expiry on purpose.
+one detached and records it. Adoption is checked against facts a recycled pid
+cannot fake: the pid is alive, the image is a node process still running
+`dsh … web` **when the platform exposes the command line**, and the port accepts
+a connection. **An unreadable command line is unknown, not a denial**: a host
+started by an ssh session on Windows runs in session 0 under an elevated token,
+and a non-elevated reader gets no `CommandLine` for it. The desktop client learned
+that on 2026-12-03 by deleting the record of a live host; this port carries the
+same rule because the programs are byte-identical. The rest of the same repair is
+here too: a missing record is rebuilt from the log's last readiness line, the
+listening socket and a token exchange; a failed start kills its own process tree;
+and `stop` keeps the record when the kill is refused. The Session lease itself is
+never stolen: DSH gives it no expiry on purpose.
 
 **The channel is not the host's lifetime, and that is a measured rule here too.**
 The ensure program is a one-shot command: the client reads the readiness line and

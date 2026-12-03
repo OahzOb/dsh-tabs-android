@@ -528,7 +528,7 @@ while ! mkdir "§lock" 2>/dev/null; do
 done
 trap 'rmdir "§lock" 2>/dev/null' EXIT; pid=§(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "§rec" 2>/dev/null | head -n 1); port=§(sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' "§rec" 2>/dev/null | head -n 1); token=§(sed -n 's/.*"token":"\([A-Za-z0-9_-]*\)".*/\1/p' "§rec" 2>/dev/null | head -n 1); started=§(sed -n 's/.*"started":"\([^"]*\)".*/\1/p' "§rec" 2>/dev/null | head -n 1); if [ -n "§pid" ] && [ -n "§port" ] && kill -0 "§pid" 2>/dev/null && ps -p "§pid" -o command= 2>/dev/null | grep -q " web " && (exec 3<>/dev/tcp/127.0.0.1/"§port") 2>/dev/null; then
 	echo "HOST adopted pid=§pid port=§port token=§token started=§started"
-	echo "dsh web: http://127.0.0.1:§port/?token=§token"
+	rmdir "§lock" 2>/dev/null; echo "dsh web: http://127.0.0.1:§port/?token=§token"
 	exit 0
 fi; rm -f "§rec"; : > "§log"; nohup dsh web --no-open --port 0 >>"§log" 2>&1 </dev/null & pid=§!; line=""
 for i in {1..120}; do
@@ -545,9 +545,10 @@ token=§(printf '%s' "§line" | sed -n 's#.*[?&]token=\([A-Za-z0-9_-]*\).*#\1#p'
 if [ -z "§port" ] || [ -z "§token" ]; then
 	echo "HOST error the readiness line carried no port or token"
 	exit 1
-fi; started=§(date -u +%Y-%m-%dT%H:%M:%SZ); printf '{"version":1,"pid":%s,"port":%s,"token":"%s","started":"%s"}\n' "§pid" "§port" "§token" "§started" > "§rec.tmp" && mv "§rec.tmp" "§rec" && chmod 600 "§rec" 2>/dev/null; echo "HOST started pid=§pid port=§port token=§token started=§started"; echo "dsh web: §line"""".replace('§', '$')
+fi; started=§(date -u +%Y-%m-%dT%H:%M:%SZ); printf '{"version":1,"pid":%s,"port":%s,"token":"%s","started":"%s"}\n' "§pid" "§port" "§token" "§started" > "§rec.tmp" && mv "§rec.tmp" "§rec" && chmod 600 "§rec" 2>/dev/null; echo "HOST started pid=§pid port=§port token=§token started=§started"; rmdir "§lock" 2>/dev/null; echo "dsh web: §line"""".replace('§', '$')
 
 	private val WINDOWS_ENSURE = """§ErrorActionPreference = 'Stop'
+§ProgressPreference = 'SilentlyContinue'
 @@HOME@@§dsh = §null
 §c = Get-Command dsh -CommandType Application -ErrorAction SilentlyContinue
 if (§null -ne §c) { §dsh = @(§c)[0].Source }
@@ -585,38 +586,83 @@ try {
       §tcp = §null
       try { §tcp = [Net.Sockets.TcpClient]::new(); §listening = §tcp.ConnectAsync('127.0.0.1', [int]§record.port).Wait(2000) } catch { §listening = §false } finally { if (§null -ne §tcp) { §tcp.Dispose() } }
     }
-    if (§null -ne §live -and §live.Name -eq 'node.exe' -and -not [string]::IsNullOrEmpty(§live.CommandLine) -and §live.CommandLine.Contains(' web ') -and §listening) {
+    §named = -not [string]::IsNullOrEmpty(§live.CommandLine)
+    if (§null -ne §live -and §live.Name -eq 'node.exe' -and (-not §named -or §live.CommandLine.Contains(' web ')) -and §listening) {
       Write-Output ('HOST adopted pid=' + §record.pid + ' port=' + §record.port + ' token=' + §record.token + ' started=' + §record.started)
+      Remove-Item -LiteralPath §lock -Recurse -Force -ErrorAction SilentlyContinue
       Write-Output ('dsh web: http://127.0.0.1:' + §record.port + '/?token=' + §record.token)
       exit 0
     }
   }
-  Remove-Item -LiteralPath §rec -Force -ErrorAction SilentlyContinue
-  Set-Content -LiteralPath §log -Value '' -Encoding ASCII
-  §launcher = Join-Path §hd 'start-host.cmd'
-  §lines = @('@echo off', ('set "DSH_HOME=' + §dshHome + '"'), ('"' + §node + '" "' + §binJs + '" web --no-open --port 0 > "' + §log + '" 2>&1'))
-  Set-Content -LiteralPath §launcher -Value §lines -Encoding ASCII
-  §created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ('cmd.exe /c "' + §launcher + '"'); CurrentDirectory = (Get-Location).Path }
-  if (§created.ReturnValue -ne 0) { Write-Output ('HOST error WMI create failed rc=' + §created.ReturnValue); exit 1 }
-  §line = §null
-  §wait = [Diagnostics.Stopwatch]::StartNew()
-  while (§wait.Elapsed.TotalMilliseconds -lt 60000) {
-    if (Test-Path -LiteralPath §log) { §found = Select-String -LiteralPath §log -Pattern '^dsh web: (\S+)§' | Select-Object -Last 1; if (§null -ne §found) { §line = §found.Matches[0].Groups[1].Value; break } }
-    if (§null -eq (Get-CimInstance Win32_Process -Filter ('ProcessId=' + §created.ProcessId) -ErrorAction SilentlyContinue)) { break }
-    Start-Sleep -Milliseconds 400
+  §found = §null
+  try { if (Test-Path -LiteralPath §log) { §found = Select-String -LiteralPath §log -Pattern '^dsh web: (\S+)§' | Select-Object -Last 1 } } catch { §found = §null }
+  if (§null -ne §found) {
+    §url = §found.Matches[0].Groups[1].Value
+    §port = [regex]::Match(§url, ':([0-9]+)/').Groups[1].Value
+    §token = [regex]::Match(§url, '[?&]token=([A-Za-z0-9_-]+)').Groups[1].Value
+    §owner = §null
+    if (§port -and §token) { §owner = Get-NetTCPConnection -State Listen -LocalPort ([int]§port) -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    §holder = §null
+    if (§null -ne §owner) { §holder = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [int]§owner.OwningProcess) -ErrorAction SilentlyContinue }
+    §answered = §false
+    if (§null -ne §holder -and §holder.Name -eq 'node.exe') {
+      try {
+        §probe = [Net.HttpWebRequest]::Create('http://127.0.0.1:' + §port + '/?token=' + §token)
+        §probe.Proxy = §null
+        §probe.Timeout = 5000
+        §probe.AllowAutoRedirect = §false
+        §answer = §probe.GetResponse()
+        §answered = [int]§answer.StatusCode -lt 400
+        §answer.Close()
+      } catch { §answered = §false }
+    }
+    if (§answered) {
+      §started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+      §json = '{"version":1,"pid":' + [int]§owner.OwningProcess + ',"port":' + §port + ',"token":"' + §token + '","started":"' + §started + '"}'
+      Set-Content -LiteralPath §rec -Value §json -Encoding ASCII
+      Write-Output ('HOST adopted pid=' + [int]§owner.OwningProcess + ' port=' + §port + ' token=' + §token + ' started=' + §started)
+      Remove-Item -LiteralPath §lock -Recurse -Force -ErrorAction SilentlyContinue
+      Write-Output ('dsh web: ' + §url)
+      exit 0
+    }
   }
-  if (§null -eq §line) { Write-Output 'HOST error the Harness did not announce a URL within 60s'; if (Test-Path -LiteralPath §log) { Get-Content -LiteralPath §log -TotalCount 20 }; exit 1 }
-  §nodePid = §null
-  for (§i = 0; §i -lt 20 -and §null -eq §nodePid; §i++) { §child = Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + §created.ProcessId) -ErrorAction SilentlyContinue | Where-Object { §_.Name -eq 'node.exe' } | Select-Object -First 1; if (§null -ne §child) { §nodePid = §child.ProcessId } else { Start-Sleep -Milliseconds 200 } }
-  if (§null -eq §nodePid) { Write-Output 'HOST error the launcher produced no node process'; exit 1 }
-  §port = [regex]::Match(§line, ':([0-9]+)/').Groups[1].Value
-  §token = [regex]::Match(§line, '[?&]token=([A-Za-z0-9_-]+)').Groups[1].Value
-  if (-not §port -or -not §token) { Write-Output 'HOST error the readiness line carried no port or token'; exit 1 }
-  §started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-  §json = '{"version":1,"pid":' + §nodePid + ',"port":' + §port + ',"token":"' + §token + '","started":"' + §started + '"}'
-  Set-Content -LiteralPath §rec -Value §json -Encoding ASCII
-  Write-Output ('HOST started pid=' + §nodePid + ' port=' + §port + ' token=' + §token + ' started=' + §started)
-  Write-Output ('dsh web: ' + §line)
+  try { Set-Content -LiteralPath §log -Value '' -Encoding ASCII -ErrorAction Stop } catch { Write-Output 'HOST error a Harness is already using this DSH home, but its record is missing or does not name it; host.log is held open, so stop that Harness and reconnect'; exit 1 }
+  Remove-Item -LiteralPath §rec -Force -ErrorAction SilentlyContinue
+  §created = §null
+  try {
+    §launcher = Join-Path §hd 'start-host.cmd'
+    §lines = @('@echo off', ('set "DSH_HOME=' + §dshHome + '"'), ('"' + §node + '" "' + §binJs + '" web --no-open --port 0 > "' + §log + '" 2>&1'))
+    Set-Content -LiteralPath §launcher -Value §lines -Encoding ASCII
+    §created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ('cmd.exe /c "' + §launcher + '"'); CurrentDirectory = (Get-Location).Path }
+    if (§created.ReturnValue -ne 0) { throw ('WMI create failed rc=' + §created.ReturnValue) }
+    §line = §null
+    §wait = [Diagnostics.Stopwatch]::StartNew()
+    while (§wait.Elapsed.TotalMilliseconds -lt 60000) {
+      if (Test-Path -LiteralPath §log) { §found = Select-String -LiteralPath §log -Pattern '^dsh web: (\S+)§' | Select-Object -Last 1; if (§null -ne §found) { §line = §found.Matches[0].Groups[1].Value; break } }
+      if (§null -eq (Get-CimInstance Win32_Process -Filter ('ProcessId=' + §created.ProcessId) -ErrorAction SilentlyContinue)) { break }
+      Start-Sleep -Milliseconds 400
+    }
+    if (§null -eq §line) { if (Test-Path -LiteralPath §log) { Get-Content -LiteralPath §log -TotalCount 20 }; throw 'the Harness did not announce a URL within 60s' }
+    §nodePid = §null
+    for (§i = 0; §i -lt 20 -and §null -eq §nodePid; §i++) { §child = Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + §created.ProcessId) -ErrorAction SilentlyContinue | Where-Object { §_.Name -eq 'node.exe' } | Select-Object -First 1; if (§null -ne §child) { §nodePid = §child.ProcessId } else { Start-Sleep -Milliseconds 200 } }
+    if (§null -eq §nodePid) { throw 'the launcher produced no node process' }
+    §port = [regex]::Match(§line, ':([0-9]+)/').Groups[1].Value
+    §token = [regex]::Match(§line, '[?&]token=([A-Za-z0-9_-]+)').Groups[1].Value
+    if (-not §port -or -not §token) { throw 'the readiness line carried no port or token' }
+    §started = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    §json = '{"version":1,"pid":' + §nodePid + ',"port":' + §port + ',"token":"' + §token + '","started":"' + §started + '"}'
+    Set-Content -LiteralPath §rec -Value §json -Encoding ASCII
+    Write-Output ('HOST started pid=' + §nodePid + ' port=' + §port + ' token=' + §token + ' started=' + §started)
+    Remove-Item -LiteralPath §lock -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Output ('dsh web: ' + §line)
+  } catch {
+    if (§null -ne §created -and [int]§created.ProcessId -gt 0) { & taskkill /PID ([int]§created.ProcessId) /T /F 2>&1 | Out-Null }
+    Write-Output ('HOST error ' + §_.Exception.Message)
+    exit 1
+  }
+} catch {
+  Write-Output ('HOST error ' + §_.Exception.Message)
+  exit 1
 } finally {
   Remove-Item -LiteralPath §lock -Recurse -Force -ErrorAction SilentlyContinue
 }""".replace('§', '$')
@@ -630,16 +676,24 @@ else
 	echo "HOST stale pid is gone or is not a Harness"
 fi; rm -f "§rec"""".replace('§', '$')
 
-	private val WINDOWS_STOP = """@@HOME@@§dshHome = if (§env:DSH_HOME) { §env:DSH_HOME } else { Join-Path §env:USERPROFILE '.dsh' }
+	private val WINDOWS_STOP = """§ProgressPreference = 'SilentlyContinue'
+@@HOME@@§dshHome = if (§env:DSH_HOME) { §env:DSH_HOME } else { Join-Path §env:USERPROFILE '.dsh' }
 §rec = Join-Path (Join-Path §dshHome 'dsh-tabs') 'host.json'
 if (-not (Test-Path -LiteralPath §rec)) { Write-Output 'HOST none'; exit 0 }
 §record = §null
 try { §record = Get-Content -LiteralPath §rec -Raw | ConvertFrom-Json } catch { §record = §null }
 if (§null -eq §record -or §null -eq §record.pid) { Remove-Item -LiteralPath §rec -Force -ErrorAction SilentlyContinue; Write-Output 'HOST stale the record names no pid'; exit 0 }
 §live = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [int]§record.pid) -ErrorAction SilentlyContinue
-if (§null -eq §live -or §live.Name -ne 'node.exe' -or [string]::IsNullOrEmpty(§live.CommandLine) -or -not §live.CommandLine.Contains(' web ')) { Remove-Item -LiteralPath §rec -Force -ErrorAction SilentlyContinue; Write-Output 'HOST stale pid is gone or is not a Harness'; exit 0 }
+if (§null -eq §live) { Remove-Item -LiteralPath §rec -Force -ErrorAction SilentlyContinue; Write-Output 'HOST stale pid is gone'; exit 0 }
+§named = -not [string]::IsNullOrEmpty(§live.CommandLine)
+if (§live.Name -ne 'node.exe' -or (§named -and -not §live.CommandLine.Contains(' web '))) { Remove-Item -LiteralPath §rec -Force -ErrorAction SilentlyContinue; Write-Output 'HOST stale pid is not a Harness'; exit 0 }
 & taskkill /PID ([int]§record.pid) /T /F 2>&1 | Out-Null
-Start-Sleep -Milliseconds 500
+§gone = §false
+for (§i = 0; §i -lt 10 -and -not §gone; §i++) {
+  Start-Sleep -Milliseconds 300
+  §gone = §null -eq (Get-CimInstance Win32_Process -Filter ('ProcessId=' + [int]§record.pid) -ErrorAction SilentlyContinue)
+}
+if (-not §gone) { Write-Output ('HOST error could not stop pid=' + §record.pid + '; it is still running, which means another account or an elevated session owns it'); exit 1 }
 Remove-Item -LiteralPath §rec -Force -ErrorAction SilentlyContinue
 Write-Output ('HOST stopped pid=' + §record.pid)""".replace('§', '$')
 
