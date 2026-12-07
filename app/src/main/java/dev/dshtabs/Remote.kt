@@ -631,7 +631,15 @@ try {
   §created = §null
   try {
     §launcher = Join-Path §hd 'start-host.cmd'
-    §lines = @('@echo off', ('set "DSH_HOME=' + §dshHome + '"'), ('"' + §node + '" "' + §binJs + '" web --no-open --port 0 > "' + §log + '" 2>&1'))
+    §lines = @('@echo off', ('set "DSH_HOME=' + §dshHome + '"'))
+    # **The WMI hop drops the environment this session was given, and DSH decides
+    # from that environment whether it may open a window of its own.** Without the
+    # marker a Windows host resolves the native folder picker, and a host this
+    # program starts runs in session 0 where that dialog is created and never
+    # appears. Carrying the marker across the hop is the same move as DSH_HOME above.
+    if (§env:SSH_CONNECTION) { §lines += ('set "SSH_CONNECTION=' + (§env:SSH_CONNECTION -replace '"', '') + '"') }
+    if (§env:SSH_TTY) { §lines += ('set "SSH_TTY=' + (§env:SSH_TTY -replace '"', '') + '"') }
+    §lines += ('"' + §node + '" "' + §binJs + '" web --no-open --port 0 > "' + §log + '" 2>&1')
     Set-Content -LiteralPath §launcher -Value §lines -Encoding ASCII
     §created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ('cmd.exe /c "' + §launcher + '"'); CurrentDirectory = (Get-Location).Path }
     if (§created.ReturnValue -ne 0) { throw ('WMI create failed rc=' + §created.ReturnValue) }
